@@ -20,7 +20,7 @@ select, button {padding:8px; margin-top:5px; width:100%;}
 <body>
 
 <header>
-<h1>Convertitore Multi-file </h1>
+<h1>Convertitore Multi-file</h1>
 </header>
 
 <div class="container">
@@ -36,6 +36,7 @@ select, button {padding:8px; margin-top:5px; width:100%;}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.9.179/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/docx/7.5.1/docx.browser.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.4.2/mammoth.browser.min.js"></script>
 
 <script>
 const { jsPDF } = window.jspdf;
@@ -116,23 +117,59 @@ async function convertFile({file, format}, idx){
         try {
             if(format==='pdf'){
                 const pdf = new jsPDF();
+
                 if(file.type.startsWith("text/")){
                     const text = new TextDecoder().decode(arrayBuffer);
                     pdf.setFont("helvetica");
                     pdf.setFontSize(12);
-                    pdf.text(text, 10, 10);
-                } else if(file.type.startsWith("image/")){
+                    const lines = pdf.splitTextToSize(text, 180);
+                    pdf.text(lines, 10, 10);
+                }
+
+                else if(file.type.startsWith("image/")){
                     const img = new Image();
                     img.src = URL.createObjectURL(file);
                     await new Promise(res=>img.onload=res);
-                    pdf.addImage(img, file.type==='image/png' ? 'PNG' : 'JPEG', 10, 10, img.width/4, img.height/4);
-                } else if(file.type==="application/vnd.openxmlformats-officedocument.wordprocessingml.document"){
-                    pdf.text("File Word convertito (contenuto non incluso)", 10, 10);
-                } else if(file.type==="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"){
-                    pdf.text("File Excel convertito (contenuto non incluso)", 10, 10);
-                } else {
-                    pdf.text("Formato non supportato per conversione diretta", 10, 10);
+                    const maxWidth = 180;
+                    const scale = Math.min(maxWidth/img.width, maxWidth/img.height);
+                    pdf.addImage(img, file.type==='image/png' ? 'PNG' : 'JPEG', 10, 10, img.width*scale, img.height*scale);
                 }
+
+                else if(file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"){
+                    const result = await mammoth.extractRawText({arrayBuffer});
+                    const text = result.value;
+                    const lines = pdf.splitTextToSize(text, 180);
+                    pdf.setFont("helvetica");
+                    pdf.setFontSize(12);
+                    pdf.text(lines, 10, 10);
+                }
+
+                else if(file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"){
+                    const workbook = XLSX.read(arrayBuffer,{type:"array"});
+                    const sheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[sheetName];
+                    const csv = XLSX.utils.sheet_to_csv(worksheet);
+                    const lines = pdf.splitTextToSize(csv, 180);
+                    pdf.setFont("helvetica");
+                    pdf.setFontSize(12);
+                    pdf.text(lines, 10, 10);
+                }
+
+                else if(file.type==="application/pdf"){
+                    const pdfDoc = await pdfjsLib.getDocument({data:arrayBuffer}).promise;
+                    for(let p=1;p<=pdfDoc.numPages;p++){
+                        const pagePDF = await pdfDoc.getPage(p);
+                        const viewport = pagePDF.getViewport({scale:2});
+                        const canvas = document.createElement("canvas");
+                        canvas.width = viewport.width;
+                        canvas.height = viewport.height;
+                        await pagePDF.render({canvasContext:canvas.getContext("2d"), viewport}).promise;
+                        const imgData = canvas.toDataURL("image/png");
+                        pdf.addPage();
+                        pdf.addImage(imgData, "PNG", 10, 10, 180, 180*viewport.height/viewport.width);
+                    }
+                }
+
                 pdf.save(fileNameWithoutExt+".pdf");
             }
 
@@ -176,10 +213,15 @@ async function convertFile({file, format}, idx){
                         textContent += txt.items.map(t=>t.str).join(' ')+'\n\n';
                     }
                     saveAs(new Blob([textContent],{type:"text/plain"}),fileNameWithoutExt+".txt");
-                } else if(file.type==="application/vnd.openxmlformats-officedocument.wordprocessingml.document"){
-                    saveAs(new Blob(["Contenuto Word non incluso"],{type:"text/plain"}),fileNameWithoutExt+".txt");
-                } else if(file.type==="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"){
-                    saveAs(new Blob(["Contenuto Excel non incluso"],{type:"text/plain"}),fileNameWithoutExt+".txt");
+                } else if(file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"){
+                    const result = await mammoth.extractRawText({arrayBuffer});
+                    saveAs(new Blob([result.value], {type:"text/plain"}), fileNameWithoutExt+".txt");
+                } else if(file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"){
+                    const workbook = XLSX.read(arrayBuffer,{type:"array"});
+                    const sheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[sheetName];
+                    const csv = XLSX.utils.sheet_to_csv(worksheet);
+                    saveAs(new Blob([csv],{type:"text/plain"}),fileNameWithoutExt+".txt");
                 } else { alert("Formato non supportato per TXT!"); }
             }
 
