@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Convertitore Multi-file Avanzato</title>
+<style>
+body {font-family: Arial, sans-serif; margin:0; padding:0; background:#f5f5f5;}
+header {background:#4CAF50; color:white; padding:15px; text-align:center;}
+.container {padding:15px;}
+input[type="file"] {display:none;}
+label.file-label {display:block; background:#2196F3; color:white; padding:12px; text-align:center; border-radius:5px; cursor:pointer; margin-bottom:10px;}
+.file-container {border:1px solid #ccc; padding:10px; margin-bottom:10px; border-radius:5px; background:white;}
+select, button {padding:8px; margin-top:5px; width:100%;}
+.preview img, .preview canvas {max-width:100%; margin-top:10px; border:1px solid #ccc;}
+.progress-bar {width:100%; background:#ddd; border-radius:5px; overflow:hidden; margin-top:5px;}
+.progress-bar-inner {height:12px; width:0%; background:#4CAF50;}
+</style>
+</head>
+<body>
+
+<header>
+<h1>Convertitore Multi-file </h1>
+</header>
+
+<div class="container">
+<label class="file-label" for="fileInput">Seleziona o trascina file</label>
+<input type="file" id="fileInput" multiple>
+<div id="filesList"></div>
+<button id="convertBtn">Converti tutti</button>
+</div>
+
+<!-- Librerie -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.9.179/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/docx/7.5.1/docx.browser.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<script>
+const { jsPDF } = window.jspdf;
+const fileInput = document.getElementById('fileInput');
+const filesList = document.getElementById('filesList');
+let filesData = [];
+
+fileInput.addEventListener('change', () => {
+    filesData = Array.from(fileInput.files).map(file => ({ file, format: 'pdf' }));
+    renderFiles();
+});
+
+document.body.addEventListener('dragover', e => e.preventDefault());
+document.body.addEventListener('drop', e => {
+    e.preventDefault();
+    if(e.dataTransfer.files.length > 0){
+        filesData = Array.from(e.dataTransfer.files).map(file => ({ file, format: 'pdf' }));
+        renderFiles();
+    }
+});
+
+function getReadableFileType(file){
+    const mimeMap = {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel (.xlsx)",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word (.docx)",
+        "application/pdf": "PDF (.pdf)",
+        "text/plain": "Testo (.txt)",
+        "image/png": "Immagine PNG",
+        "image/jpeg": "Immagine JPG"
+    };
+    return mimeMap[file.type] || file.name.split('.').pop().toUpperCase();
+}
+
+function renderFiles() {
+    filesList.innerHTML = '';
+    filesData.forEach((f, idx) => {
+        const div = document.createElement('div');
+        div.className = 'file-container';
+        div.innerHTML = `
+            <strong>${f.file.name}</strong> (${getReadableFileType(f.file)})<br>
+            <label>Formato di destinazione:</label>
+            <select id="format-${idx}">
+                <option value="pdf" ${f.format==='pdf'?'selected':''}>PDF</option>
+                <option value="png" ${f.format==='png'?'selected':''}>PNG</option>
+                <option value="txt" ${f.format==='txt'?'selected':''}>TXT</option>
+                <option value="csv" ${f.format==='csv'?'selected':''}>CSV</option>
+            </select>
+            <div class="progress-bar"><div class="progress-bar-inner" id="progress-${idx}"></div></div>
+            <div class="preview" id="preview-${idx}"></div>
+        `;
+        filesList.appendChild(div);
+        document.getElementById(`format-${idx}`).addEventListener('change', (e) => { f.format = e.target.value; });
+    });
+}
+
+document.getElementById('convertBtn').onclick = async () => {
+    for(let i=0;i<filesData.length;i++){
+        await convertFile(filesData[i], i);
+    }
+};
+
+async function convertFile({file, format}, idx){
+    const fileNameWithoutExt = file.name.split('.')[0];
+    const reader = new FileReader();
+    const progressBar = document.getElementById(`progress-${idx}`);
+    const previewEl = document.getElementById(`preview-${idx}`);
+    previewEl.innerHTML='';
+
+    reader.onprogress = (e) => {
+        if(e.lengthComputable){
+            progressBar.style.width = (e.loaded/e.total)*100 + '%';
+        }
+    };
+
+    reader.onload = async () => {
+        const arrayBuffer = reader.result;
+
+        try {
+            if(format==='pdf'){
+                const pdf = new jsPDF();
+                if(file.type.startsWith("text/")){
+                    const text = new TextDecoder().decode(arrayBuffer);
+                    pdf.setFont("helvetica");
+                    pdf.setFontSize(12);
+                    pdf.text(text, 10, 10);
+                } else if(file.type.startsWith("image/")){
+                    const img = new Image();
+                    img.src = URL.createObjectURL(file);
+                    await new Promise(res=>img.onload=res);
+                    pdf.addImage(img, file.type==='image/png' ? 'PNG' : 'JPEG', 10, 10, img.width/4, img.height/4);
+                } else if(file.type==="application/vnd.openxmlformats-officedocument.wordprocessingml.document"){
+                    pdf.text("File Word convertito (contenuto non incluso)", 10, 10);
+                } else if(file.type==="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"){
+                    pdf.text("File Excel convertito (contenuto non incluso)", 10, 10);
+                } else {
+                    pdf.text("Formato non supportato per conversione diretta", 10, 10);
+                }
+                pdf.save(fileNameWithoutExt+".pdf");
+            }
+
+            else if(format==='png'){
+                if(file.type==="application/pdf"){
+                    const pdfDoc = await pdfjsLib.getDocument({data:arrayBuffer}).promise;
+                    for(let p=1;p<=pdfDoc.numPages;p++){
+                        const pagePDF = await pdfDoc.getPage(p);
+                        const viewport = pagePDF.getViewport({scale:2});
+                        const canvas = document.createElement("canvas");
+                        canvas.width = viewport.width;
+                        canvas.height = viewport.height;
+                        await pagePDF.render({canvasContext:canvas.getContext("2d"), viewport}).promise;
+                        canvas.toBlob(blob=>saveAs(blob,fileNameWithoutExt+"_page"+p+".png"));
+                        previewEl.appendChild(canvas);
+                    }
+                } else if(file.type.startsWith("image/")){
+                    const img = new Image();
+                    img.src = URL.createObjectURL(file);
+                    img.onload = () => {
+                        const canvas = document.createElement("canvas");
+                        canvas.width = img.width;
+                        canvas.height = img.height;
+                        canvas.getContext("2d").drawImage(img,0,0);
+                        canvas.toBlob(blob=>saveAs(blob,fileNameWithoutExt+".png"));
+                        previewEl.appendChild(canvas);
+                    };
+                } else { alert("Solo PDF o immagini possono essere convertite in PNG!"); }
+            }
+
+            else if(format==='txt'){
+                if(file.type.startsWith("text/")){
+                    const text = new TextDecoder().decode(arrayBuffer);
+                    saveAs(new Blob([text],{type:"text/plain"}),fileNameWithoutExt+".txt");
+                } else if(file.type==="application/pdf"){
+                    const pdfDoc = await pdfjsLib.getDocument({data:arrayBuffer}).promise;
+                    let textContent='';
+                    for(let p=1;p<=pdfDoc.numPages;p++){
+                        const pagePDF = await pdfDoc.getPage(p);
+                        const txt = await pagePDF.getTextContent();
+                        textContent += txt.items.map(t=>t.str).join(' ')+'\n\n';
+                    }
+                    saveAs(new Blob([textContent],{type:"text/plain"}),fileNameWithoutExt+".txt");
+                } else if(file.type==="application/vnd.openxmlformats-officedocument.wordprocessingml.document"){
+                    saveAs(new Blob(["Contenuto Word non incluso"],{type:"text/plain"}),fileNameWithoutExt+".txt");
+                } else if(file.type==="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"){
+                    saveAs(new Blob(["Contenuto Excel non incluso"],{type:"text/plain"}),fileNameWithoutExt+".txt");
+                } else { alert("Formato non supportato per TXT!"); }
+            }
+
+            else if(format==='csv'){
+                if(file.type==="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"){
+                    const workbook = XLSX.read(arrayBuffer,{type:"array"});
+                    const sheetName = workbook.SheetNames[0];
+                    const csv = XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName]);
+                    saveAs(new Blob([csv],{type:"text/csv"}),fileNameWithoutExt+".csv");
+                } else { alert("Solo XLSX possono essere convertiti in CSV!"); }
+            }
+
+        } catch(e){ alert("Errore nella conversione di "+file.name+"\n"+e.message); }
+
+        progressBar.style.width='100%';
+    };
+
+    reader.readAsArrayBuffer(file);
+}
+</script>
+</body>
+</html>
